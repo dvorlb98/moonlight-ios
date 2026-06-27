@@ -50,7 +50,8 @@ static const int bitrateTable[] = {
     150000,
 };
 
-const int RESOLUTION_TABLE_SIZE = 7;
+const int RESOLUTION_TABLE_SIZE = 8;
+const int RESOLUTION_TABLE_OMARCHY_MAX_INDEX = 6;
 const int RESOLUTION_TABLE_CUSTOM_INDEX = RESOLUTION_TABLE_SIZE - 1;
 CGSize resolutionTable[RESOLUTION_TABLE_SIZE];
 
@@ -158,11 +159,18 @@ BOOL isCustomResolution(CGSize res) {
     resolutionTable[3] = CGSizeMake(3840, 2160);
     resolutionTable[4] = CGSizeMake(safeAreaWidth, fullScreenHeight);
     resolutionTable[5] = CGSizeMake(fullScreenWidth, fullScreenHeight);
-    resolutionTable[6] = CGSizeMake([currentSettings.width integerValue], [currentSettings.height integerValue]); // custom initial value
+    resolutionTable[RESOLUTION_TABLE_OMARCHY_MAX_INDEX] = CGSizeMake(8192, 2160);
+    resolutionTable[RESOLUTION_TABLE_CUSTOM_INDEX] = CGSizeMake([currentSettings.width integerValue], [currentSettings.height integerValue]); // custom initial value
+
+    // Omarchy Vision Mode: expose the approved maximum HEVC preset directly
+    // instead of requiring manual custom resolution entry every install.
+    if (self.resolutionSelector.numberOfSegments == RESOLUTION_TABLE_SIZE - 1) {
+        [self.resolutionSelector insertSegmentWithTitle:@"8192×2160" atIndex:RESOLUTION_TABLE_OMARCHY_MAX_INDEX animated:NO];
+    }
     
     // Don't populate the custom entry unless we have a custom resolution
-    if (!isCustomResolution(resolutionTable[6])) {
-        resolutionTable[6] = CGSizeMake(0, 0);
+    if (!isCustomResolution(resolutionTable[RESOLUTION_TABLE_CUSTOM_INDEX])) {
+        resolutionTable[RESOLUTION_TABLE_CUSTOM_INDEX] = CGSizeMake(0, 0);
     }
     
     NSInteger framerate;
@@ -174,8 +182,11 @@ BOOL isCustomResolution(CGSize res) {
         case 60:
             framerate = 1;
             break;
-        case 120:
+        case 90:
             framerate = 2;
+            break;
+        case 120:
+            framerate = 3;
             break;
     }
 
@@ -188,15 +199,30 @@ BOOL isCustomResolution(CGSize res) {
         }
     }
 
-    // Only show the 120 FPS option if we have a > 60-ish Hz display
-    bool enable120Fps = false;
+    // Omarchy Vision Mode: add a native 90 FPS choice for Vision Pro. The
+    // stock UI only offers 30/60/120, but Vision Pro targets 90 Hz. Keep 120
+    // available on ProMotion devices by inserting 90 before it.
+    if (self.framerateSelector.numberOfSegments == 3) {
+        [self.framerateSelector insertSegmentWithTitle:@"90 FPS" atIndex:2 animated:NO];
+    }
+
+    // Only show the high-FPS options if we have a > 60-ish Hz display
+    bool enableHighFps = false;
     if (@available(iOS 10.3, tvOS 10.3, *)) {
         if ([UIScreen mainScreen].maximumFramesPerSecond > 62) {
-            enable120Fps = true;
+            enableHighFps = true;
         }
     }
-    if (!enable120Fps) {
-        [self.framerateSelector removeSegmentAtIndex:2 animated:NO];
+    if (!enableHighFps) {
+        if (self.framerateSelector.numberOfSegments > 3) {
+            [self.framerateSelector removeSegmentAtIndex:3 animated:NO];
+        }
+        if (self.framerateSelector.numberOfSegments > 2) {
+            [self.framerateSelector removeSegmentAtIndex:2 animated:NO];
+        }
+        if (framerate > 1) {
+            framerate = 1;
+        }
     }
 
     // Disable codec selector segments for unsupported codecs
@@ -212,6 +238,9 @@ BOOL isCustomResolution(CGSize res) {
         // Only enable the 4K option for "recent" devices. We'll judge that by whether
         // they support HEVC decoding (A9 or later).
         [self.resolutionSelector setEnabled:NO forSegmentAtIndex:3];
+        if (self.resolutionSelector.numberOfSegments > RESOLUTION_TABLE_OMARCHY_MAX_INDEX) {
+            [self.resolutionSelector setEnabled:NO forSegmentAtIndex:RESOLUTION_TABLE_OMARCHY_MAX_INDEX];
+        }
     }
     switch (currentSettings.preferredCodec) {
         case CODEC_PREF_AUTO:
@@ -474,6 +503,8 @@ BOOL isCustomResolution(CGSize res) {
         case 1:
             return 60;
         case 2:
+            return 90;
+        case 3:
             return 120;
         default:
             abort();
